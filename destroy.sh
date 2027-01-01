@@ -10,16 +10,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-./prerequisites.sh > /dev/null
-source scripts/common.sh
+./check_env.sh > /dev/null
+source ./lab-common.sh
 
-note "Destroying the bastion host lab."
+echo "NOTE: Destroying the bastion host lab."
 
-# Terraform still reads the public keys and admin_cidr to plan a destroy.
+# Terraform still reads the public keys and this variable to plan a destroy.
 ensure_keys
-[[ -f terraform/terraform.tfvars ]] || echo 'admin_cidr = "192.0.2.1/32"' > terraform/terraform.tfvars
+export TF_VAR_admin_cidr="192.0.2.1/32"
 
-cd terraform
+cd 01-bastions
 terraform init
 terraform destroy -auto-approve
 cd ..
@@ -28,7 +28,7 @@ cd ..
 # VERIFY
 # ==============================================================================
 
-note "Checking for anything the lab left behind."
+echo "NOTE: Checking for anything the lab left behind."
 
 tag="Name=tag:Lab,Values=aws-bastion-hosts"
 
@@ -54,6 +54,6 @@ if [[ -n "${left}" ]]; then
   exit 1
 fi
 
-rm -rf keys terraform/terraform.tfvars
-note "Nothing left in AWS. The lab's SSH keys are deleted."
-note "Teardown complete."
+rm -rf keys
+echo "NOTE: Nothing left in AWS. The lab's SSH keys are deleted."
+echo "NOTE: Teardown complete."

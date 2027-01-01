@@ -1,10 +1,8 @@
-# Terraform state, plans and the generated tfvars (holds your public IP)
 .terraform
 *.tfstate
 *.tfstate.*
 *.terraform.lock.hcl
 *.tfplan
-*.tfvars
 
 # Private keys, generated SSH config, known_hosts, tunnel logs
 keys/

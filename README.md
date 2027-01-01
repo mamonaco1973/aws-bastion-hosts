@@ -26,12 +26,12 @@ things the first one needs:**
 or measured, not typed in.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="diagrams/combined-dark.svg">
-  <img alt="Both bastions side by side. Top: the administrator opens SSH through the internet gateway to bastion-public. Bottom: the administrator connects to Systems Manager over HTTPS, and SSM Agent on bastion-ssm dials out to it through the VPC endpoints. Both bastions forward to the same linux-server on port 22 and windows-server on port 3389." src="diagrams/combined-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="architecture-dark.svg">
+  <img alt="Two bastions reach the same two private servers. On top, an administrator opens SSH on port 22 through the internet gateway to bastion-public, which has a public IP and runs sshd. Underneath, the administrator connects to Systems Manager over HTTPS, and SSM Agent on bastion-ssm dials out to it through the ssm and ssmmessages VPC endpoints; that bastion has no public IP, no sshd and no inbound rules. Each bastion forwards TCP 22 to linux-server and TCP 3389 to windows-server." src="architecture-light.svg">
 </picture>
 
-Arrows point the way each connection is **opened**. Regenerate the diagrams with
-`python diagrams/make_diagram.py`.
+Arrows point the way each connection is **opened**. Regenerate the
+diagrams with `python3 -B make_diagram.py`.
 
 ## What a bastion host is, and why you'd use one
 
@@ -48,11 +48,44 @@ bastion, and it passes your connection on.
 The catch with the traditional kind is that the bastion itself faces the
 internet. The Systems Manager kind removes that too.
 
+## What it builds
+
+Everything is in **us-east-1**, in one Availability Zone.
+
+| Instance | OS and size | Private IP | Public IP | Key pair | IAM role |
+|---|---|---|---|---|---|
+| `bastion-public` | Amazon Linux 2023, t3.micro | 10.0.1.10 | Elastic IP | yes | none |
+| `bastion-ssm` | Amazon Linux 2023, t3.micro | 10.0.2.10 | none | **none** | `AmazonSSMManagedInstanceCore` |
+| `linux-server` | Amazon Linux 2023, t3.micro | 10.0.2.100 | none | yes | none |
+| `windows-server` | Windows Server 2022 with Desktop Experience, t3.medium | 10.0.2.101 | none | yes (password) | none |
+
+All four require IMDSv2 and have encrypted gp3 disks. AMIs are looked up at deploy
+time.
+
+| Network | |
+|---|---|
+| VPC | 10.0.0.0/16, DNS support and hostnames on |
+| Public subnet | 10.0.1.0/24, default route to the internet gateway |
+| Private subnet | 10.0.2.0/24, **local route only**, no NAT gateway |
+| VPC endpoints | `ssm` (10.0.2.20) and `ssmmessages` (10.0.2.21), private DNS on |
+
+### Security groups
+
+| Group | Inbound | Outbound |
+|---|---|---|
+| `bastion-public-sg` | TCP 22 from your public IP /32 | 22 to `linux-server-sg`, 3389 to `windows-server-sg` |
+| `bastion-ssm-sg` | **nothing** | 443 to `ssm-endpoint-sg`, 22 to `linux-server-sg`, 3389 to `windows-server-sg` |
+| `linux-server-sg` | TCP 22 from each bastion's group | nothing |
+| `windows-server-sg` | TCP 3389 from each bastion's group | nothing |
+| `ssm-endpoint-sg` | TCP 443 from `bastion-ssm-sg` | nothing |
+
+Security groups are stateful, so replies need no rule.
+
 ## The traditional public bastion
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="diagrams/public-bastion-dark.svg">
-  <img alt="The administrator opens an SSH connection on port 22 through the internet gateway to bastion-public, which has an Elastic IP in the public subnet. The bastion forwards TCP 22 to linux-server and TCP 3389 to windows-server in the private subnet." src="diagrams/public-bastion-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="public-bastion-dark.svg">
+  <img alt="An administrator opens SSH on port 22 through the internet gateway to bastion-public, which has a public IP and runs sshd. The bastion forwards TCP 22 to linux-server and TCP 3389 to windows-server in the private subnet." src="public-bastion-light.svg">
 </picture>
 
 1. Your machine opens SSH to the bastion's Elastic IP. The security group allows
@@ -67,8 +100,8 @@ internet. The Systems Manager kind removes that too.
 ## The private Systems Manager bastion
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="diagrams/ssm-bastion-dark.svg">
-  <img alt="The administrator connects to AWS Systems Manager over HTTPS. Separately, SSM Agent on bastion-ssm opens an outbound HTTPS connection through the VPC endpoints to Systems Manager, which joins the two. The bastion forwards TCP 22 to linux-server and TCP 3389 to windows-server. Nothing connects in to the bastion." src="diagrams/ssm-bastion-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="ssm-bastion-dark.svg">
+  <img alt="An administrator connects to AWS Systems Manager over HTTPS. Separately, SSM Agent on bastion-ssm opens an outbound HTTPS connection through the ssm and ssmmessages VPC endpoints to Systems Manager, which joins the two. The bastion forwards TCP 22 to linux-server and TCP 3389 to windows-server. Nothing connects in to the bastion, which has no public IP, no sshd and no inbound rules." src="ssm-bastion-light.svg">
 </picture>
 
 1. **SSM Agent** on the bastion opens an **outbound** HTTPS connection to Systems
@@ -106,7 +139,7 @@ Through bastion-public:
   hostname              linux-server
   hostname -I           10.0.2.100
   whoami                ec2-user
-  $SSH_CONNECTION       10.0.1.10 58090 10.0.2.100 22
+  $SSH_CONNECTION       10.0.1.10 33056 10.0.2.100 22
 
   linux-server sees this connection coming from 10.0.1.10
 
@@ -114,7 +147,7 @@ Through bastion-ssm:
   hostname              linux-server
   hostname -I           10.0.2.100
   whoami                ec2-user
-  $SSH_CONNECTION       10.0.2.10 53012 10.0.2.100 22
+  $SSH_CONNECTION       10.0.2.10 44608 10.0.2.100 22
 
   linux-server sees this connection coming from 10.0.2.10
 ```
@@ -148,216 +181,50 @@ The servers see every administrator as the bastion's address, too. So
 or shell logging on Linux, the Security event log on Windows, and a named account
 per person instead of the shared `ec2-user` and `Administrator` this lab uses.
 
-## What gets built
-
-Everything is in **us-east-1**, in one Availability Zone.
-
-| Instance | OS and size | Private IP | Public IP | Key pair | IAM role |
-|---|---|---|---|---|---|
-| `bastion-public` | Amazon Linux 2023, t3.micro | 10.0.1.10 | Elastic IP | yes | none |
-| `bastion-ssm` | Amazon Linux 2023, t3.micro | 10.0.2.10 | none | **none** | `AmazonSSMManagedInstanceCore` |
-| `linux-server` | Amazon Linux 2023, t3.micro | 10.0.2.100 | none | yes | none |
-| `windows-server` | Windows Server 2022 with Desktop Experience, t3.medium | 10.0.2.101 | none | yes (password) | none |
-
-All four require IMDSv2 and have encrypted gp3 disks. AMIs are looked up at deploy
-time.
-
-| Network | |
-|---|---|
-| VPC | 10.0.0.0/16, DNS support and hostnames on |
-| Public subnet | 10.0.1.0/24, default route to the internet gateway |
-| Private subnet | 10.0.2.0/24, **local route only**, no NAT gateway |
-| VPC endpoints | `ssm` (10.0.2.20) and `ssmmessages` (10.0.2.21), private DNS on |
-
-### Security groups
-
-| Group | Inbound | Outbound |
-|---|---|---|
-| `bastion-public-sg` | TCP 22 from your public IP /32 | 22 to `linux-server-sg`, 3389 to `windows-server-sg` |
-| `bastion-ssm-sg` | **nothing** | 443 to `ssm-endpoint-sg`, 22 to `linux-server-sg`, 3389 to `windows-server-sg` |
-| `linux-server-sg` | TCP 22 from each bastion's group | nothing |
-| `windows-server-sg` | TCP 3389 from each bastion's group | nothing |
-| `ssm-endpoint-sg` | TCP 443 from `bastion-ssm-sg` | nothing |
-
-Security groups are stateful, so replies need no rule.
-
 ## Prerequisites
 
-Linux, macOS or WSL, with:
+* [Terraform](https://developer.hashicorp.com/terraform/install) 1.5 or
+  newer.
+* The [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
+  signed in to an account that can create VPCs, EC2 instances and IAM roles.
+  Everything goes in us-east-1.
+* The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+* `ssh`, `ssh-keygen`, `curl` and `python3`.
+* A Remote Desktop client for the Windows desktop: `mstsc` on Windows, Windows
+  App on macOS, `xfreerdp` on Linux.
 
-* [Terraform](https://developer.hashicorp.com/terraform/install) 1.5 or newer
-* The [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) v2,
-  logged in to an account that can create VPCs, EC2 instances and IAM roles
-* The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
-* `ssh`, `ssh-keygen`, `curl` and `python3`
-* For a Windows desktop, a Remote Desktop client: `mstsc` on Windows, Windows App
-  on macOS, or `xfreerdp` on Linux
-
-`./prerequisites.sh` checks the tools and prints the account and region. Set
-`EXPECTED_ACCOUNT` to your account number to stop a deploy into any other.
-
-## Deploy
+## Download
 
 ```bash
 git clone https://github.com/mamonaco1973/aws-bastion-hosts.git
 cd aws-bastion-hosts
-./deploy.sh
 ```
 
-`deploy.sh` finds your public IPv4 address, generates three SSH key pairs in
-`keys/`, runs `terraform fmt`, `validate`, `plan` and `apply`, then runs
-`validate.sh`. **It took about 6 minutes in testing**: 2 to
-build, the rest waiting for the instances to pass their status checks.
+## Deploy
+
+```bash
+./apply.sh
+```
+
+`apply.sh` runs `check_env.sh`, generates three SSH key pairs in `keys/`, builds
+everything with Terraform, then runs `validate.sh`. **It takes about 6 minutes**:
+2 to build, the rest waiting for the instances to pass their status checks.
 
 **The keys:** Terraform reads only the `.pub` files, so no private key is ever in
 AWS or in Terraform state. `keys/` is git-ignored.
 
-**If your public IP changes**, run `./deploy.sh` again. It updates the one
-security group rule. (`bastion-ssm` doesn't care what your address is.)
-
-## The four demonstrations
-
-The scripts read every ID and address from Terraform outputs. There's nothing to
-edit.
-
-| | Through `bastion-public` | Through `bastion-ssm` |
-|---|---|---|
-| **SSH to Linux** | `./scripts/demo1-public-ssh.sh` | `./scripts/demo3-ssm-ssh.sh` |
-| **RDP to Windows** | `./scripts/demo2-public-rdp.sh`, then `127.0.0.1:13389` | `./scripts/demo4-ssm-rdp.sh`, then `127.0.0.1:23389` |
-
-Every listener is on 127.0.0.1 only, so nobody else on your network can use your
-tunnel. Both RDP tunnels can be open at once.
-
-### Demo 1: SSH through the public bastion
-
-```bash
-./scripts/demo1-public-ssh.sh
-```
-
-It shows both logins, each with its own local key, then opens a shell. (Add
-`--no-shell` to skip the shell.) Real output, with the public IP replaced:
-
-```
-============================================================
-Demo 1 - SSH through the PUBLIC bastion (ProxyJump)
-============================================================
-
-  ssh -J bastion-public (203.0.113.10) linux-server (10.0.2.100)
-
-Two logins, two local keys:
-
-  Server accepts key: keys/bastion-public ED25519 SHA256:+WOUJeOmJRcWwICjmpkCgpM6fKSHINqG4VyG9sur67E
-  Authenticated to 203.0.113.10 ([203.0.113.10]:22) using "publickey".
-  Server accepts key: keys/linux-server ED25519 SHA256:Caj5/OnkvK7GiaLm3krudIWDqcJ0C9R8mZbYyd7pJWo
-  Authenticated to 10.0.2.100 (via proxy) using "publickey".
-
-  hostname              linux-server
-  hostname -I           10.0.2.100
-  whoami                ec2-user
-  $SSH_CONNECTION       10.0.1.10 32810 10.0.2.100 22
-
-  linux-server sees this connection coming from 10.0.1.10
-```
-
-### Demo 2: RDP through the public bastion
-
-```bash
-./scripts/demo2-public-rdp.sh
-```
-
-This is an SSH local port forward. Leave it running and connect Remote Desktop to
-**127.0.0.1:13389**.
-
-### Demo 3: SSH through the SSM bastion
-
-```bash
-./scripts/demo3-ssm-ssh.sh
-```
-
-It opens the tunnel on 127.0.0.1:2222, logs in through it, and ends the SSM
-session when you leave the shell. There is only one login this time, because the
-bastion has no SSH to log in to. The host key is the same as in demo 1, because
-it's the same server.
-
-```
-============================================================
-Demo 3 - SSH through the PRIVATE SSM bastion
-============================================================
-
-  aws ssm start-session --target i-094d3462e86ea02b6
-    --document-name AWS-StartPortForwardingSessionToRemoteHost
-    --parameters host=10.0.2.100,portNumber=22,localPortNumber=2222
-
-Tunnel is up:  127.0.0.1:2222  ->  10.0.2.100:22
-
-One login, one local key. The bastion has no SSH to log in to:
-
-  Server accepts key: keys/linux-server ED25519 SHA256:Caj5/OnkvK7GiaLm3krudIWDqcJ0C9R8mZbYyd7pJWo
-  Authenticated to 127.0.0.1 ([127.0.0.1]:2222) using "publickey".
-
-  hostname              linux-server
-  hostname -I           10.0.2.100
-  whoami                ec2-user
-  $SSH_CONNECTION       10.0.2.10 53654 10.0.2.100 22
-
-  linux-server sees this connection coming from 10.0.2.10
-```
-
-### Demo 4: RDP through the SSM bastion
-
-```bash
-./scripts/demo4-ssm-rdp.sh
-```
-
-Leave it running and connect Remote Desktop to **127.0.0.1:23389**.
-
-```
-============================================================
-Demo 4 - RDP through the PRIVATE SSM bastion
-============================================================
-
-  aws ssm start-session --target i-094d3462e86ea02b6
-    --document-name AWS-StartPortForwardingSessionToRemoteHost
-    --parameters host=10.0.2.101,portNumber=3389,localPortNumber=23389
-
-  Tunnel is up:  127.0.0.1:23389  ->  10.0.2.101:3389
-```
-
-### The Windows password
-
-```bash
-./scripts/get-windows-password.sh
-```
-
-EC2 encrypts the Administrator password with the `windows-server` public key. The
-script fetches it and decrypts it on your machine with the private key. It goes to
-the screen only, never to a file or Terraform state. Sign in as **Administrator**.
-The certificate warning is expected: Windows makes its own RDP certificate.
-
-### Both desktops
-
-These are real logins, one through each tunnel. It's the same Windows session both
-times; `netstat` shows the connection arriving from a different bastion.
-
-| Through `bastion-public` (from 10.0.1.10) | Through `bastion-ssm` (from 10.0.2.10) |
-|---|---|
-| ![Windows desktop with PowerShell showing hostname WINDOWS-SERVER and an RDP connection from 10.0.1.10](screenshots/rdp-public.png) | ![The same Windows desktop with an RDP connection from 10.0.2.10](screenshots/rdp-ssm.png) |
-
-Both **tunnels** stay open together, but Windows gives `Administrator` one desktop
-session. Signing in through the second tunnel moves that session over and
-disconnects the first window.
+**Port 22 on `bastion-public` is open only to the machine that ran `apply.sh`**
+(it looks up its own public IP). If your IP changes, run `./apply.sh` again to
+update that one rule. `bastion-ssm` doesn't care what your address is.
 
 ## Validate
 
-```bash
-./validate.sh
-```
-
-Real output from the finished lab, with the public IP replaced:
+`validate.sh` runs from the machine that built the lab and connects through both
+bastions. Real output from the finished lab, with the public IP replaced:
 
 ```
 ============================================================
-AWS Bastion Hosts Lab - Validation
+AWS Bastion Hosts Lab - Validation Output
 ============================================================
 
  1. All four instances running, status checks ok          PASS  (4 of 4)
@@ -380,7 +247,7 @@ Through bastion-public:
   hostname              linux-server
   hostname -I           10.0.2.100
   whoami                ec2-user
-  $SSH_CONNECTION       10.0.1.10 58090 10.0.2.100 22
+  $SSH_CONNECTION       10.0.1.10 33056 10.0.2.100 22
 
   linux-server sees this connection coming from 10.0.1.10
 
@@ -388,13 +255,13 @@ Through bastion-ssm:
   hostname              linux-server
   hostname -I           10.0.2.100
   whoami                ec2-user
-  $SSH_CONNECTION       10.0.2.10 53012 10.0.2.100 22
+  $SSH_CONNECTION       10.0.2.10 44608 10.0.2.100 22
 
   linux-server sees this connection coming from 10.0.2.10
 
                                 bastion-public      bastion-ssm
   ----------------------------  ------------------  ------------------
-  Public IP address             203.0.113.10       none
+  Public IP address             203.0.113.10         none
   Inbound SG rules              1                   0
   EC2 SSH key pair              yes                 none
   SSH daemon                    active              inactive
@@ -416,18 +283,193 @@ accepts connections even when nothing is at the far end, so an open port proves
 nothing. The script sends the first packet of the RDP handshake and checks that
 Windows answers. For a real desktop login, use demo 2 or demo 4.
 
-## Troubleshooting
+## Try it: the four demonstrations
 
-| Symptom | Cause and fix |
+The scripts read every ID and address from Terraform outputs. There's nothing to
+edit.
+
+| | Through `bastion-public` | Through `bastion-ssm` |
+|---|---|---|
+| **SSH to Linux** | `./demo1-public-ssh.sh` | `./demo3-ssm-ssh.sh` |
+| **RDP to Windows** | `./demo2-public-rdp.sh`, then `127.0.0.1:13389` | `./demo4-ssm-rdp.sh`, then `127.0.0.1:23389` |
+
+Every listener is on 127.0.0.1 only, so nobody else on your network can use your
+tunnel. Both RDP tunnels can be open at once.
+
+### Demo 1: SSH through the public bastion
+
+```bash
+./demo1-public-ssh.sh
+```
+
+It shows both logins, each with its own local key, then opens a shell. (Add
+`--no-shell` to skip the shell.) Real output, with the public IP replaced:
+
+```
+============================================================
+
+Demo 1 - SSH through the PUBLIC bastion (ProxyJump)
+
+============================================================
+
+
+
+  ssh -J bastion-public (203.0.113.10) linux-server (10.0.2.100)
+
+
+
+Two logins, two local keys:
+
+
+
+  Server accepts key: keys/bastion-public ED25519 SHA256:7rVm0dWC0c3fCh71is8F1dRIqqXdFBTYc2dJQX/1Rps
+
+  Authenticated to 203.0.113.10 ([203.0.113.10]:22) using "publickey".
+
+  Server accepts key: keys/linux-server ED25519 SHA256:CaGopwMR/9JOKQEGnGW5mEpg2J+pia8DLCES4vW/IoA
+
+  Authenticated to 10.0.2.100 (via proxy) using "publickey".
+
+
+
+  hostname              linux-server
+
+  hostname -I           10.0.2.100
+
+  whoami                ec2-user
+
+  $SSH_CONNECTION       10.0.1.10 38522 10.0.2.100 22
+
+
+
+  linux-server sees this connection coming from 10.0.1.10
+```
+
+### Demo 2: RDP through the public bastion
+
+```bash
+./demo2-public-rdp.sh
+```
+
+This is an SSH local port forward. Leave it running and connect Remote Desktop to
+**127.0.0.1:13389**.
+
+### Demo 3: SSH through the SSM bastion
+
+```bash
+./demo3-ssm-ssh.sh
+```
+
+It opens the tunnel on 127.0.0.1:2222, logs in through it, and ends the SSM
+session when you leave the shell. There is only one login this time, because the
+bastion has no SSH to log in to. The host key is the same as in demo 1, because
+it's the same server.
+
+```
+============================================================
+
+Demo 3 - SSH through the PRIVATE SSM bastion
+
+============================================================
+
+
+
+  aws ssm start-session --target i-0a226b317460b76d3
+
+    --document-name AWS-StartPortForwardingSessionToRemoteHost
+
+    --parameters host=10.0.2.100,portNumber=22,localPortNumber=2222
+
+
+
+Tunnel is up:  127.0.0.1:2222  ->  10.0.2.100:22
+
+
+
+One login, one local key. The bastion has no SSH to log in to:
+
+
+
+  Server accepts key: keys/linux-server ED25519 SHA256:CaGopwMR/9JOKQEGnGW5mEpg2J+pia8DLCES4vW/IoA
+
+  Authenticated to 127.0.0.1 ([127.0.0.1]:2222) using "publickey".
+
+
+
+  hostname              linux-server
+
+  hostname -I           10.0.2.100
+
+  whoami                ec2-user
+
+  $SSH_CONNECTION       10.0.2.10 33782 10.0.2.100 22
+
+
+
+  linux-server sees this connection coming from 10.0.2.10
+```
+
+### Demo 4: RDP through the SSM bastion
+
+```bash
+./demo4-ssm-rdp.sh
+```
+
+Leave it running and connect Remote Desktop to **127.0.0.1:23389**.
+
+```
+============================================================
+
+Demo 4 - RDP through the PRIVATE SSM bastion
+
+============================================================
+
+
+
+  aws ssm start-session --target i-0a226b317460b76d3
+
+    --document-name AWS-StartPortForwardingSessionToRemoteHost
+
+    --parameters host=10.0.2.101,portNumber=3389,localPortNumber=23389
+
+
+
+  Tunnel is up:  127.0.0.1:23389  ->  10.0.2.101:3389
+```
+
+### The Windows password
+
+```bash
+./get_password.sh
+```
+
+EC2 encrypts the Administrator password with the `windows-server` public key. The
+script fetches it and decrypts it on your machine with the private key. It goes to
+the screen only, never to a file or Terraform state. Sign in as **Administrator**.
+The certificate warning is expected: Windows makes its own RDP certificate.
+
+### Both desktops
+
+These are real logins, one through each tunnel. It's the same Windows session both
+times; `netstat` shows the connection arriving from a different bastion.
+
+| Through `bastion-public` (from 10.0.1.10) | Through `bastion-ssm` (from 10.0.2.10) |
 |---|---|
-| SSH to `bastion-public` times out | Your public IP has changed since the deploy. Run `./deploy.sh` again. A VPN or mobile network can do this mid-session. |
-| `SessionManagerPlugin is not found` | Install the [plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html). |
-| `TargetNotConnected` | `bastion-ssm` isn't online in Systems Manager yet. Give it a minute or two after boot, then check that both endpoints are `available`. |
-| `AccessDeniedException` on `StartSession` | Your IAM identity needs `ssm:StartSession` on the instance **and** on the document `AWS-StartPortForwardingSessionToRemoteHost`. |
-| `Local port ... is already in use` | Another copy of the demo is running. Close it with Ctrl+C. |
-| The tunnel opens but RDP doesn't answer | Windows is still starting. It restarts once on first boot to take its new name. |
-| An SSM tunnel closes when idle | Session Manager ends idle sessions after 20 minutes by default. Run the demo again, or raise the limit in Session Manager's preferences. |
-| `ExpiredToken` | Your AWS login has expired. Sign in again. |
+| ![Windows desktop with PowerShell showing hostname WINDOWS-SERVER and an RDP connection from 10.0.1.10](screenshots/rdp-public.png) | ![The same Windows desktop with an RDP connection from 10.0.2.10](screenshots/rdp-ssm.png) |
+
+Both **tunnels** stay open together, but Windows gives `Administrator` one desktop
+session. Signing in through the second tunnel moves that session over and
+disconnects the first window.
+
+## Teardown
+
+```bash
+./destroy.sh
+```
+
+Terraform removes everything, the Elastic IP and VPC endpoints included. The
+script then checks AWS for anything still tagged `Lab=aws-bastion-hosts`, and
+deletes the generated keys. It takes about 4 minutes, mostly the endpoints.
 
 ## Cost
 
@@ -449,29 +491,43 @@ instances.
 The private bastion costs more than the public one here because of its endpoints.
 In a VPC that already has them, the extra cost is zero.
 
-## Clean up
-
-```bash
-./destroy.sh
-```
-
-Terraform removes everything, the Elastic IP and VPC endpoints included. The
-script then checks AWS for anything still tagged `Lab=aws-bastion-hosts`, and
-deletes the generated keys. It takes about 4 minutes, mostly the endpoints.
-
 ## Files
 
-| Path | What it does |
+| File | What it does |
 |---|---|
-| `prerequisites.sh` | Checks the tools, the AWS login and the region |
-| `deploy.sh` | Makes the keys, builds the lab, runs `validate.sh` |
-| `validate.sh` | Tests both bastions end to end |
-| `destroy.sh` | Removes everything and checks for leftovers |
-| `scripts/` | The four demos, the Windows password, and shared functions in `common.sh` |
-| `terraform/` | Network, security groups, endpoints, IAM, instances, outputs |
-| `userdata/` | First-boot scripts. None of them needs the internet |
-| `screenshots/` | The two Windows desktops shown above |
-| `diagrams/` | The diagrams, the script that draws them, and the AWS icons they use |
+| `check_env.sh` | Checks the tools and the AWS login |
+| `apply.sh` | Makes the SSH keys, builds the lab, runs `validate.sh` |
+| `validate.sh` | Tests both bastions end to end and prints the comparison |
+| `destroy.sh` | Tears it all down and checks for leftovers |
+| `demo1-public-ssh.sh` | SSH to Linux through the public bastion |
+| `demo2-public-rdp.sh` | RDP to Windows through the public bastion |
+| `demo3-ssm-ssh.sh` | SSH to Linux through the SSM bastion |
+| `demo4-ssm-rdp.sh` | RDP to Windows through the SSM bastion |
+| `get_password.sh` | Decrypts and prints the Windows Administrator password |
+| `lab-common.sh` | Terraform outputs, SSH keys and config, starting and stopping tunnels |
+| `01-bastions/main.tf` | Provider, your address, the fixed private IPs |
+| `01-bastions/networking.tf` | VPC, both subnets, internet gateway, route tables |
+| `01-bastions/security_groups.tf` | One security group per instance, one for the endpoints |
+| `01-bastions/endpoints.tf` | The `ssm` and `ssmmessages` VPC endpoints |
+| `01-bastions/roles.tf` | The role and instance profile for `bastion-ssm` |
+| `01-bastions/keys.tf` | EC2 key pairs, from the public keys |
+| `01-bastions/bastions.tf` | Both bastions and the Elastic IP |
+| `01-bastions/servers.tf` | The private Linux and Windows servers |
+| `01-bastions/scripts/` | First-boot scripts. None of them needs the internet |
+| `make_diagram.py` | Draws the diagrams |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| SSH to `bastion-public` times out | Your public IP has changed since the build. Run `./apply.sh` again. A VPN or mobile network can do this mid-session. |
+| `SessionManagerPlugin is not found` | Install the [plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html). |
+| `TargetNotConnected` | `bastion-ssm` isn't online in Systems Manager yet. Give it a minute or two after boot, then check that both endpoints are `available`. |
+| `AccessDeniedException` on `StartSession` | Your IAM identity needs `ssm:StartSession` on the instance **and** on the document `AWS-StartPortForwardingSessionToRemoteHost`. |
+| `Local port ... is already in use` | Another copy of the demo is running. Close it with Ctrl+C. |
+| The tunnel opens but RDP doesn't answer | Windows is still starting. It restarts once on first boot to take its new name. |
+| An SSM tunnel closes when idle | Session Manager ends idle sessions after 20 minutes by default. Run the demo again, or raise the limit in Session Manager's preferences. |
+| `ExpiredToken` | Your AWS login has expired. Sign in again. |
 
 ## Notes
 

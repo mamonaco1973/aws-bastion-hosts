@@ -12,7 +12,7 @@
 set -uo pipefail
 
 cd "$(dirname "$0")"
-source scripts/common.sh
+source ./lab-common.sh
 load_lab
 
 N=0
@@ -29,7 +29,7 @@ IDS=("${BASTION_PUBLIC_ID}" "${BASTION_SSM_ID}" "${LINUX_ID}" "${WINDOWS_ID}")
 
 echo ""
 rule
-echo "AWS Bastion Hosts Lab - Validation"
+echo "AWS Bastion Hosts Lab - Validation Output"
 rule
 echo ""
 
