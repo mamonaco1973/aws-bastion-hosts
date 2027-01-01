@@ -2,7 +2,8 @@
 # ==============================================================================
 # demo2-public-rdp.sh — RDP to windows-server through the public bastion
 #
-#   Remote Desktop --> 127.0.0.1:13389 ==SSH==> bastion-public --TCP 3389--> windows-server
+#   Remote Desktop --> 127.0.0.1:13389 ==SSH==> bastion-public
+#                  --TCP 3389--> windows-server
 # ==============================================================================
 
 set -euo pipefail

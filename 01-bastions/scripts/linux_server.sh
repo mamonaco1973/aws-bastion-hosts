@@ -3,6 +3,8 @@
 # linux_server.sh — hostname and login banner; no network needed
 # ==============================================================================
 
+# No -e on purpose: one failed step must not abort the rest of first boot.
+# -x puts every step in the cloud-init log.
 set -uxo pipefail
 
 hostnamectl set-hostname linux-server

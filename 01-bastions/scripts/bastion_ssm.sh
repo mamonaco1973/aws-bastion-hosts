@@ -5,6 +5,8 @@
 # Nothing here uses the network: Amazon Linux 2023 ships with SSM Agent.
 # ==============================================================================
 
+# No -e on purpose: one failed step must not abort the rest of first boot.
+# -x puts every step in the cloud-init log.
 set -uxo pipefail
 
 # ------------------------------------------------------------------------------

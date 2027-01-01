@@ -2,7 +2,8 @@
 # ==============================================================================
 # demo3-ssm-ssh.sh — SSH to linux-server through the private SSM bastion
 #
-#   ssh --> 127.0.0.1:2222 ==Systems Manager==> bastion-ssm --TCP 22--> linux-server
+#   ssh --> 127.0.0.1:2222 ==Systems Manager==> bastion-ssm
+#       --TCP 22--> linux-server
 #
 # bastion-ssm has no SSH daemon. Its SSM Agent opens an ordinary TCP connection
 # to linux-server and passes the bytes along; the SSH login is between this

@@ -109,7 +109,8 @@ Host *
   ConnectTimeout 10
   ServerAliveInterval 30
   # Amazon Linux 2023's sshd has no post-quantum key exchange yet, and OpenSSH
-  # 10 warns about that on every connection. Older clients don't know the option.
+  # 10 warns about that on every connection. Older clients don't know the
+  # option, hence IgnoreUnknown.
   IgnoreUnknown WarnWeakCrypto
   WarnWeakCrypto no
 CONFIG

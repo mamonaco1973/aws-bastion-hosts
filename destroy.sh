@@ -45,6 +45,9 @@ left=$(
     aws ec2 describe-security-groups --filters "${tag}" --query "SecurityGroups[].GroupId" --output text
     aws ec2 describe-vpcs --filters "${tag}" --query "Vpcs[].VpcId" --output text
     aws iam list-roles --query "Roles[?RoleName=='aws-bastion-hosts-ssm-role'].RoleName" --output text
+    aws iam list-instance-profiles --query \
+      "InstanceProfiles[?InstanceProfileName=='aws-bastion-hosts-ssm-profile'].InstanceProfileName" \
+      --output text
   } | tr '\t' '\n' | sed '/^$/d'
 )
 

@@ -77,7 +77,7 @@ KINDS = {
 
 # (colour key, icon, title, subtitle), placed by each diagram below
 ADMIN = ("navy", "monitor", "Administrator", "SSH keys and AWS sign-in")
-IGW = ("navy", "globe", "Internet gateway", "public subnet 10.0.1.0/24")
+IGW = ("navy", "globe", "Internet gateway", "attached to the VPC")
 PUBLIC = ("amber", "terminal", "bastion-public", "10.0.1.10, public IP, sshd, 22 open")
 SSM = ("purple", "route", "Systems Manager", "Session Manager, checks IAM")
 ENDPOINTS = ("purple", "network", "VPC endpoints", "ssm and ssmmessages, private")
@@ -159,13 +159,13 @@ def ssm_bastion():
 # Both together: public on top, SSM underneath, the shared servers at the right
 # ------------------------------------------------------------------------------
 def architecture():
-    top, low = 40, 300
+    top, low = 84, 344
     row = (top + low) / 2
-    # Three heights on each side, so no two arrows share a line: the direct
-    # arrow, the one leaving for the other row and the one arriving from it.
-    direct, leave, arrive = 32, 8, 34
-    b1, b2 = COL[3] + NW + 32, COL[3] + NW + 62
-    return COL[4] + NW + MARGIN, 500, {
+    # bastion-public's RDP goes over and around linux-server. Between the two
+    # columns it would have to cross bastion-ssm's SSH arrow.
+    lane = COL[3] + NW + GUTTER / 2
+    over, outer = top - 40, COL[4] + NW + 44
+    return outer + MARGIN, 544, {
         "admin": (COL[0], row, ADMIN),
         "igw": (COL[1], top, IGW), "public": (COL[3], top, PUBLIC),
         "ssm": (COL[1], low, SSM), "endpoints": (COL[2], low, ENDPOINTS),
@@ -180,14 +180,14 @@ def architecture():
          "SSH :22", COL[2] + NW / 2, mid(top) - 12, "middle"),
         across("agent", 2, 1, mid(low), "HTTPS out"),
         across("agent", 3, 2, mid(low), "HTTPS out"),
-        (f"M{COL[3] + NW},{mid(top) - direct} H{COL[4] - 5}", "fwd", ":22",
-         COL[3] + NW + GUTTER / 2, mid(top) - direct - 10, "middle"),
-        (f"M{COL[3] + NW},{mid(top) + leave} H{b2} V{mid(low) - arrive} "
-         f"H{COL[4] - 5}", "fwd", ":3389", b2 + 10, row + NH / 2 + 30, "start"),
-        (f"M{COL[3] + NW},{mid(low) - leave} H{b1} V{mid(top) + arrive} "
-         f"H{COL[4] - 5}", "fwd", ":22", b1 - 10, row + NH / 2 + 30, "end"),
-        (f"M{COL[3] + NW},{mid(low) + direct} H{COL[4] - 5}", "fwd", ":3389",
-         COL[3] + NW + GUTTER / 2, mid(low) + direct + 24, "middle"),
+        (f"M{COL[3] + NW},{mid(top)} H{COL[4] - 5}", "fwd", ":22",
+         lane, mid(top) - 12, "middle"),
+        (f"M{COL[3] + NW / 2},{top} V{over} H{outer} V{mid(low)} "
+         f"H{COL[4] + NW + 5}", "fwd", ":3389", lane, over - 10, "middle"),
+        (f"M{COL[3] + NW},{mid(low) - 30} H{lane} V{mid(top) + 30} "
+         f"H{COL[4] - 5}", "fwd", ":22", lane + 10, row + NH / 2 + 6, "start"),
+        (f"M{COL[3] + NW},{mid(low) + 20} H{COL[4] - 5}", "fwd", ":3389",
+         lane, mid(low) + 44, "middle"),
     ], (
         "Two bastions reach the same two private servers. On top, an "
         "administrator opens SSH on port 22 through the internet gateway to "

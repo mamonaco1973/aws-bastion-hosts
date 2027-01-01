@@ -2,7 +2,8 @@
 # ==============================================================================
 # demo4-ssm-rdp.sh — RDP to windows-server through the private SSM bastion
 #
-#   Remote Desktop --> 127.0.0.1:23389 ==Systems Manager==> bastion-ssm --TCP 3389--> windows-server
+#   Remote Desktop --> 127.0.0.1:23389 ==Systems Manager==> bastion-ssm
+#                  --TCP 3389--> windows-server
 #
 # It uses a different local port from demo 2, so both can run at once.
 # ==============================================================================
